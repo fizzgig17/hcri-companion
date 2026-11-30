@@ -11,11 +11,11 @@ import RuntimeChart from './RuntimeChart';
 import { useTheme } from '../contexts/ThemeContext';
 import type { MeterConnection } from '../ble/MeterConnection';
 import { TK_LIMITS_DEFAULT, TK_RAW_PER_LM_DEFAULT, TK_STOP_BELOW_HOLD_S, TkRecorder, TkRunGuard, TkSmoother, defaultRunLabel, getTkLimits, getTkRawPerLm, getTkWindowS, onTkRawPerLm, onTkRunToggle, onTkUploadRequest, onTkWindowS, parseTkLimit, setTkLimits, setTkRunState, setTkTrim, setTkTrimPeak, setTkWindowS, trimmedRunPoints, resampleRun, trimFrom, optionStartT, lmAtT, scaleFromLamp, setTkRawPerLm, tkLumens, type TkLimits, type TkSample } from '../ble/tklamp';
-import { addRuntime, updateRuntime } from '../storage/runtimeHistory';
+import { addRuntime, updateRuntime, loadRuntimes } from '../storage/runtimeHistory';
 import { loadHcriCredentials } from '../storage/secureStorage';
 import { loadTkLimitsPreference, loadTkScalePreference, loadTkTrimPreference, loadTkTrimPeakPreference, loadTkWindowPreference, saveTkLimitsPreference, saveTkScalePreference } from '../storage/preferences';
 import LiveInfoEditor from './LiveInfoEditor';
-import { startLiveRun, liveAdd, finishLiveRun, liveMonitorAdd, stopLiveMonitor, setLiveCommandHandler, clearLiveStation } from '../hcri/liveStation';
+import { startLiveRun, liveAdd, finishLiveRun, liveMonitorAdd, stopLiveMonitor, setLiveCommandHandler, clearLiveStation, getLiveDetailsNow } from '../hcri/liveStation';
 import { uploadRuntimeToHcri } from '../hcri/uploadRuntimeToHcri';
 import { simulatingName } from '../ble/bridgeSim';
 
@@ -251,7 +251,7 @@ export default function TkLampLive({ conn }: Props) {
       setNote('Simulated run: not saved or uploaded.');
     } else if (r) {
       const l = label.trim() || defaultRunLabel();
-      addRuntime({ label: l, intervalSeconds: r.intervalSeconds, values: r.values, rawPerLm: scaleRef.current })
+      addRuntime({ label: l, intervalSeconds: r.intervalSeconds, values: r.values, rawPerLm: scaleRef.current, ...(getLiveDetailsNow() ? { notes: getLiveDetailsNow() } : {}) })
         .then((e) => { savedId.current = e.id; })
         .catch(() => setNote('The run could not be saved on this phone.'));
     }
@@ -307,12 +307,15 @@ export default function TkLampLive({ conn }: Props) {
         setNote('Sign in to hCRI.io in Settings first, then upload.');
         return;
       }
+      const savedRun = savedId.current ? (await loadRuntimes().catch(() => [])).find((x) => x.id === savedId.current) : undefined;
+      const runNotes = savedRun?.notes || getLiveDetailsNow();   // the note the run ended with
       const err = await uploadRuntimeToHcri({
         label: label.trim() || defaultRunLabel(),
         group: 'TKLamp',
         unit: 'lm',
         intervalSeconds: r.intervalSeconds,
         values: r.values,
+        ...(runNotes ? { notes: runNotes } : {}),
       }, creds.token);
       if (err) {
         setNote(err);

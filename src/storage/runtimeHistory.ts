@@ -19,6 +19,8 @@ export interface SavedRuntime {
   values: number[];
   /** The counts-per-lumen scale in force when it was recorded. */
   rawPerLm?: number;
+  /** The Live note's details when the run ended (cell, driver mode, what was tested); uploaded as the run's note. */
+  notes?: string;
   /** Sent to hCRI.io (under this label) at least once. */
   uploaded?: boolean;
 }
@@ -52,7 +54,7 @@ export async function addRuntime(r: Omit<SavedRuntime, 'id' | 'savedAt'>): Promi
   return entry;
 }
 
-export async function updateRuntime(id: string, patch: Partial<Pick<SavedRuntime, 'label' | 'uploaded' | 'intervalSeconds' | 'values'>>): Promise<void> {
+export async function updateRuntime(id: string, patch: Partial<Pick<SavedRuntime, 'label' | 'uploaded' | 'intervalSeconds' | 'values' | 'notes'>>): Promise<void> {
   const list = await loadRuntimes();
   await saveAll(list.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 }

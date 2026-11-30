@@ -15,6 +15,8 @@ export interface RuntimeUpload {
   unit?: string;
   intervalSeconds: number;
   values: number[];
+  /** Shown as the run's Note on hCRI.io. */
+  notes?: string;
 }
 
 export async function uploadRuntimeToHcri(item: RuntimeUpload, token: string): Promise<string | null> {

@@ -214,7 +214,7 @@ export default function HistoryScreen({ navigation, embedded, refreshKey, onRena
     const creds = await loadHcriCredentials();
     if (!creds?.token) { Alert.alert('Sign in first', 'Add your hCRI.io account in Settings to upload.'); return; }
     setRunUploadingId(r.id);
-    const err = await uploadRuntimeToHcri({ label: r.label, group: 'TKLamp', unit: 'lm', intervalSeconds: r.intervalSeconds, values: r.values }, creds.token);
+    const err = await uploadRuntimeToHcri({ label: r.label, group: 'TKLamp', unit: 'lm', intervalSeconds: r.intervalSeconds, values: r.values, ...(r.notes ? { notes: r.notes } : {}) }, creds.token);
     setRunUploadingId(null);
     if (err) { Alert.alert('Upload failed', err); return; }
     await updateRuntime(r.id, { uploaded: true });
