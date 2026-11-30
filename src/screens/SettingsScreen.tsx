@@ -449,7 +449,7 @@ export default function SettingsScreen({ navigation, route, panel }: any) {
             const r = await refreshFromServer((d, t) => setRefreshing(`Loading ${d} of ${t}…`));
             setRefreshing(null);
             if (!r.ok) Alert.alert('Could not refresh', `${r.message ?? 'Something went wrong.'} Nothing on this phone was changed.`);
-            else Alert.alert('History refreshed', `History now holds ${r.readings} reading${r.readings === 1 ? '' : 's'} and ${r.flickers} saved flicker${r.flickers === 1 ? '' : 's'} from the server.`);
+            else Alert.alert('History refreshed', `History now holds ${r.readings} reading${r.readings === 1 ? '' : 's'}, ${r.flickers} saved flicker${r.flickers === 1 ? '' : 's'} and ${r.runs ?? 0} TKLamp run${(r.runs ?? 0) === 1 ? '' : 's'} from the server.`);
           },
         },
       ]

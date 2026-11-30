@@ -2,9 +2,13 @@
 //
 // Output-over-time runs recorded with a TKLamp tester (see components/TkLampLive.tsx), kept on the phone so they can be
 // looked at, renamed and uploaded to the user's Runtime list on hCRI.io later. Values are lumens at a fixed interval.
-// Not part of the cloud backup (yet): deleting one here never touches hCRI.io, and uploading never deletes it here.
+// Part of the cloud backup (hcri/backup.ts, ids prefixed "rt_"): every change schedules a backup, a deletion here is queued
+// like a reading's (the app never deletes from the backup itself), and uploading to the Runtime list never deletes it here.
 
 import { createChunkedStore } from './chunkedList';
+import { notifyHistoryChanged } from './readingHistory';
+import { queueBackupDelete } from './backupState';
+import { runtimeBackupId } from '../hcri/backupPlan';
 
 export interface SavedRuntime {
   id: string;
@@ -39,6 +43,7 @@ export async function loadRuntimes(): Promise<SavedRuntime[]> {
 async function saveAll(list: SavedRuntime[]): Promise<void> {
   await store.save(list.slice(0, RUNTIME_LIMIT));
   changed();
+  notifyHistoryChanged();   // schedules the cloud backup
 }
 
 export async function addRuntime(r: Omit<SavedRuntime, 'id' | 'savedAt'>): Promise<SavedRuntime> {
@@ -54,4 +59,22 @@ export async function updateRuntime(id: string, patch: Partial<Pick<SavedRuntime
 
 export async function deleteRuntime(id: string): Promise<void> {
   await saveAll((await loadRuntimes()).filter((r) => r.id !== id));
+  queueBackupDelete([runtimeBackupId(id)]);
+}
+
+/** Overwrites the saved runs with exactly these (used by "Refresh history from server"). */
+export async function replaceRuntimes(list: SavedRuntime[]): Promise<void> {
+  await saveAll([...list].sort((a, b) => b.savedAt - a.savedAt));
+}
+
+/** Adds runs restored from the cloud backup that aren't here yet. Returns how many ended up in the list. */
+export async function mergeRestoredRuntimes(restored: SavedRuntime[]): Promise<number> {
+  const existing = await loadRuntimes();
+  const have = new Set(existing.map((r) => r.id));
+  const fresh = restored.filter((r) => !have.has(r.id));
+  if (!fresh.length) return 0;
+  const merged = [...existing, ...fresh].sort((a, b) => b.savedAt - a.savedAt).slice(0, RUNTIME_LIMIT);
+  await saveAll(merged);
+  const kept = new Set(merged.map((r) => r.id));
+  return fresh.filter((r) => kept.has(r.id)).length;
 }

@@ -64,3 +64,46 @@ describe('saved flickers in the backup', () => {
     expect(p.deleteIds).toEqual(['fl_gone']);
   });
 });
+
+describe('TKLamp runs in the cloud backup', () => {
+  const {
+    runtimeItem, runtimeBackupId, isRuntimeBackupId, isRestorableRuntime, batchItems, planBackup,
+  } = require('../src/hcri/backupPlan');
+  const run = { id: '1760000000000-ab12cd', label: 'Warrior 3 turbo', savedAt: 1760000000000, intervalSeconds: 1, values: [1000, 990, 980], uploaded: false };
+
+  it('gives runs their own prefix and backs them up', () => {
+    const it = runtimeItem(run);
+    expect(it.id).toBe(runtimeBackupId(run.id));
+    expect(isRuntimeBackupId(it.id)).toBe(true);
+    expect(isRuntimeBackupId(run.id)).toBe(false);
+    const plan = planBackup([it], { synced: {}, pendingDelete: [] });
+    expect(plan.upload).toHaveLength(1);
+  });
+
+  it('sends a run again when it is renamed or marked uploaded', () => {
+    const { fingerprintOf } = require('../src/hcri/backupPlan');
+    const it = runtimeItem(run);
+    const state = { synced: { [it.id]: fingerprintOf(it.payload) }, pendingDelete: [] };
+    expect(planBackup([it], state).upload).toHaveLength(0);
+    expect(planBackup([runtimeItem({ ...run, label: 'New name' })], state).upload).toHaveLength(1);
+    expect(planBackup([runtimeItem({ ...run, uploaded: true })], state).upload).toHaveLength(1);
+  });
+
+  it('only restores well-formed runs', () => {
+    expect(isRestorableRuntime(run)).toBe(true);
+    expect(isRestorableRuntime({ ...run, values: [1, 'x'] })).toBe(false);
+    expect(isRestorableRuntime({ ...run, intervalSeconds: 0 })).toBe(false);
+    expect(isRestorableRuntime({ ...run, label: undefined })).toBe(false);
+    expect(isRestorableRuntime(null)).toBe(false);
+  });
+
+  it('batches by count and by size so long runs never share a huge request', () => {
+    const big = (n: number) => ({ id: 'rt_' + n, savedAt: n, payload: { values: new Array(1000).fill(12345.6) } }); // ~9 KB each
+    const items = [1, 2, 3, 4, 5].map(big);
+    expect(batchItems(items, 10, 1_000_000)).toHaveLength(1);
+    expect(batchItems(items, 2, 1_000_000).map((b: any[]) => b.length)).toEqual([2, 2, 1]);
+    expect(batchItems(items, 10, 20_000).map((b: any[]) => b.length)).toEqual([2, 2, 1]);
+    expect(batchItems(items, 10, 100).map((b: any[]) => b.length)).toEqual([1, 1, 1, 1, 1]); // each over the limit alone
+    expect(batchItems([], 10, 100)).toEqual([]);
+  });
+});
