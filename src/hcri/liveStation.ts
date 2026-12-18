@@ -71,6 +71,12 @@ async function call(token: string, method: 'GET' | 'POST', body?: object): Promi
   return j;
 }
 
+// The Live note's details as last typed or loaded (kept by LiveInfoEditor). A run keeps whatever it was when the run ended
+// and uploads it as the run's note.
+let liveDetailsNow = '';
+export const setLiveDetailsNow = (d: string): void => { liveDetailsNow = d; };
+export const getLiveDetailsNow = (): string => liveDetailsNow.trim();
+
 export const getLiveStation = (token: string): Promise<LiveStationInfo> => call(token, 'GET');
 export const liveAction = (token: string, body: object): Promise<LiveStationInfo> => call(token, 'POST', body);
 

@@ -11,7 +11,8 @@
 //  - Restoring adds back readings the app doesn't have.
 
 import { Alert } from 'react-native';
-import { fingerprintOf, planBackup, isRestorableReading, readingItem, flickerItem, isFlickerBackupId, flickerBackupId } from './backupPlan';
+import { fingerprintOf, planBackup, isRestorableReading, readingItem, flickerItem, isFlickerBackupId, flickerBackupId, runtimeItem, isRuntimeBackupId, runtimeBackupId, isRestorableRuntime, batchItems } from './backupPlan';
+import { loadRuntimes, mergeRestoredRuntimes, replaceRuntimes, SavedRuntime } from '../storage/runtimeHistory';
 import { loadFlickers, mergeRestoredFlickers, replaceFlickers, isRestorableFlicker, SavedFlicker } from '../storage/flickerHistory';
 import { setFullHistoryMode } from '../storage/historyMode';
 import { HCRI_API_BASE } from './apiConfig';
@@ -34,6 +35,7 @@ import {
 
 const BACKUP_URL = `${HCRI_API_BASE}/index.php/api/v1/backup`;
 const UPLOAD_BATCH = 10;
+const UPLOAD_BATCH_BYTES = 1_500_000;   // a long TKLamp run is ~0.5 MB; keep each request modest
 const RESTORE_PAGE = 10;
 const BACKUP_DELAY_MS = 4000;
 
@@ -67,13 +69,12 @@ export async function runBackup(log?: (m: string) => void): Promise<BackupRunRes
 
     do {
       again = false;
-      const items = [...(await loadHistory()).map(readingItem), ...(await loadFlickers()).map(flickerItem)];
+      const items = [...(await loadHistory()).map(readingItem), ...(await loadFlickers()).map(flickerItem), ...(await loadRuntimes()).map(runtimeItem)];
       const plan = planBackup(items, await loadBackupState());
 
       // The app never asks the server to delete anything: removing a backed-up item is only possible by the person on hCRI.io.
 
-      for (let i = 0; i < plan.upload.length; i += UPLOAD_BATCH) {
-        const batch = plan.upload.slice(i, i + UPLOAD_BATCH);
+      for (const batch of batchItems(plan.upload, UPLOAD_BATCH, UPLOAD_BATCH_BYTES)) {
         const body = JSON.stringify({ items: batch.map((it) => ({ id: it.id, savedAt: it.savedAt, reading: it.payload })) });
         const res = await fetchWithTimeout(BACKUP_URL, { method: 'POST', headers: headers(creds.token), body }, 60000);
         if (!res.ok) return fail(res.status, log, uploaded);
@@ -88,7 +89,7 @@ export async function runBackup(log?: (m: string) => void): Promise<BackupRunRes
     await withBackupState((s) => {
       s.lastBackupAt = Date.now();
     });
-    if (uploaded) log?.(`Cloud backup: sent ${uploaded} reading(s) to hCRI.io`);
+    if (uploaded) log?.(`Cloud backup: sent ${uploaded} item(s) to hCRI.io`);
     return { status: 'done', uploaded };
   } catch (e: any) {
     // Offline or a timeout: nothing is lost, the next trigger tries again.
@@ -121,7 +122,7 @@ export function initBackup(log?: (m: string) => void): void {
 
 export interface RestoreResult {
   ok: boolean;
-  /** Readings and saved flickers now in History that were not there before. */
+  /** Readings, saved flickers and TKLamp runs now in History that were not there before. */
   added: number;
   /** Readings the backup holds. */
   total: number;
@@ -147,21 +148,25 @@ export async function restoreFromBackup(onProgress?: (done: number, total: numbe
       const rawItems: any[] = Array.isArray(data?.items) ? data.items : [];
       const readings: SavedReading[] = [];
       const flickers: SavedFlicker[] = [];
+      const runs: SavedRuntime[] = [];
       for (const it of rawItems) {
         const p = it?.reading;
         if (typeof it?.id !== 'string' || gone.has(it.id)) continue;
         if (isFlickerBackupId(it.id)) { if (isRestorableFlicker(p)) flickers.push(p); }
+        else if (isRuntimeBackupId(it.id)) { if (isRestorableRuntime(p)) runs.push(p); }
         else if (isRestorableReading(p)) readings.push(p);
       }
       seen += rawItems.length;
-      if (readings.length || flickers.length) {
+      if (readings.length || flickers.length || runs.length) {
         // Mark them as already backed up before they land in the lists, so they aren't sent straight back.
         await withBackupState((s) => {
           for (const r of readings) s.synced[r.id] = fingerprintOf(r);
           for (const f of flickers) s.synced[flickerBackupId(f.id)] = fingerprintOf(f);
+          for (const r of runs) s.synced[runtimeBackupId(r.id)] = fingerprintOf(r);
         });
         added += await mergeRestoredReadings(readings);
         added += await mergeRestoredFlickers(flickers);
+        added += await mergeRestoredRuntimes(runs);
       }
       onProgress?.(seen, total);
       if (!data?.next) break;
@@ -177,6 +182,7 @@ export interface RefreshResult {
   ok: boolean;
   readings: number;
   flickers: number;
+  runs?: number;
   message?: string;
 }
 
@@ -196,6 +202,7 @@ export async function refreshFromServer(onProgress?: (done: number, total: numbe
 
   const readings: SavedReading[] = [];
   const flickers: SavedFlicker[] = [];
+  const runs: SavedRuntime[] = [];
   let after = '';
   let total = 0;
   let seen = 0;
@@ -211,6 +218,7 @@ export async function refreshFromServer(onProgress?: (done: number, total: numbe
         const p = it?.reading;
         if (typeof it?.id !== 'string') continue;
         if (isFlickerBackupId(it.id)) { if (isRestorableFlicker(p)) flickers.push(p); }
+        else if (isRuntimeBackupId(it.id)) { if (isRestorableRuntime(p)) runs.push(p); }
         else if (isRestorableReading(p)) readings.push(p);
       }
       seen += rawItems.length;
@@ -226,13 +234,15 @@ export async function refreshFromServer(onProgress?: (done: number, total: numbe
   await setFullHistoryMode(true);
   await replaceHistory(readings);
   await replaceFlickers(flickers);
+  await replaceRuntimes(runs);
   await withBackupState((s) => {
     s.synced = {};
     s.pendingDelete = [];
     for (const r of readings) s.synced[r.id] = fingerprintOf(r);
     for (const f of flickers) s.synced[flickerBackupId(f.id)] = fingerprintOf(f);
+    for (const r of runs) s.synced[runtimeBackupId(r.id)] = fingerprintOf(r);
   });
-  return { ok: true, readings: readings.length, flickers: flickers.length };
+  return { ok: true, readings: readings.length, flickers: flickers.length, runs: runs.length };
 }
 
 /**
@@ -242,7 +252,7 @@ export async function refreshFromServer(onProgress?: (done: number, total: numbe
 export async function offerRestoreIfEmpty(onDone?: (r: RestoreResult) => void): Promise<void> {
   try {
     if (!(await loadBackupEnabled()) || (await loadRestoreDeclined())) return;
-    if ((await loadHistory()).length > 0 || (await loadFlickers()).length > 0) return;
+    if ((await loadHistory()).length > 0 || (await loadFlickers()).length > 0 || (await loadRuntimes()).length > 0) return;
     const creds = await loadHcriCredentials().catch(() => null);
     if (!creds?.token) return;
     const res = await fetchWithTimeout(`${BACKUP_URL}?limit=1`, { headers: headers(creds.token) });

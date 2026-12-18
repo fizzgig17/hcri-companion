@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, StyleSheet } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import { loadHcriCredentials } from '../storage/secureStorage';
-import { getLiveStation, liveAction } from '../hcri/liveStation';
+import { getLiveStation, liveAction, setLiveDetailsNow } from '../hcri/liveStation';
 
 export default function LiveInfoEditor({ compact = false }: { compact?: boolean }) {
   const { colors } = useTheme();
@@ -19,6 +19,7 @@ export default function LiveInfoEditor({ compact = false }: { compact?: boolean 
   const [err, setErr] = useState('');
   const cur = useRef({ title: '', details: '', saved: { title: '', details: '' } });
   cur.current = { title, details, saved };
+  useEffect(() => { setLiveDetailsNow(details); }, [details]);
 
   useEffect(() => {
     let alive = true;

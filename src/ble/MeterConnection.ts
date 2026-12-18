@@ -280,6 +280,8 @@ export class MeterConnection {
   // Diagnostics only (verbose log): when the last notification of any kind arrived, and whether to shorten
   // the hex of big notifications (set during Flicker, where every cycle is ~800 bytes of waveform).
   private lastNotifyAt = 0;
+  /** Running total of notification bytes received (diagnostics: lets a probe see how much a command made the meter send). */
+  notifyBytes = 0;
   private compactNotifyLog = false;
 
   private messageListeners: ((msg: MeterMessage) => void)[] = [];
@@ -1184,6 +1186,7 @@ export class MeterConnection {
       const now = Date.now();
       const gap = this.lastNotifyAt ? now - this.lastNotifyAt : -1;
       this.lastNotifyAt = now;
+      this.notifyBytes += arr.length;
       const shown = this.compactNotifyLog && arr.length > 32 ? `${toHex(arr.slice(0, 16))} ...` : toHex(arr);
       this.log(`<- notify [${this.characteristicUuid.slice(4, 8)}] (${arr.length}B, +${gap}ms): ${shown}`, true);
       this.handleNotification(arr);

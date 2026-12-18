@@ -197,6 +197,11 @@ export interface FlickerReading {
   /** The meter's sample-rate index (0-10) and range/gear index (0-3) when the run started, if it answered. */
   sampleIdx?: number;
   gear?: number;
+  /** Whether the meter's range / sample rate were on Auto when the capture was taken (the stored index is then only the last manual setting). */
+  autoGear?: boolean;
+  autoRate?: boolean;
+  /** When the capture was taken (ms since epoch). */
+  capturedAt?: number;
   /** 400 raw waveform samples. */
   waveform: number[];
 }
@@ -327,6 +332,95 @@ function startLagMonitor(log: LogFn): () => void {
  * capture, reads the statistics and the waveform once, then stops. Never throws and is bounded to a few
  * seconds: on any problem it logs and returns null so the normal reading is unaffected.
  */
+/**
+ * EXPERIMENTAL (developer builds): looks for a way to read more than the 400 points the meter sends per flicker capture.
+ * It takes one normal capture as the baseline, then sends a short list of untried reads one at a time (1.5 s apart, one try
+ * each, never a settings write), logging for each how many bytes came back and what they start with, and whether a
+ * waveform-style reply differs from the baseline. The flicker settings are read before and after and put back if anything
+ * changed. Results go to the debug log (turn Verbose logging on for the raw notifications) and are returned as text.
+ */
+export async function probeFlickerRecord(conn: MeterConnection, log: LogFn): Promise<string[]> {
+  const never = () => false;
+  const out: string[] = [];
+  const say = (s: string) => { out.push(s); log(`Flicker probe: ${s}`); };
+  const hex = (b: ArrayLike<number>, n = 40) =>
+    Array.from({ length: Math.min(n, b.length) }, (_, i) => (b[i] as number).toString(16).padStart(2, '0')).join(' ') + (b.length > n ? ` ...(${b.length}B)` : '');
+  const before = await readFlickerSettings(conn, log);
+  say(`settings before: ${JSON.stringify(before)}`);
+  let started = false;
+  try {
+    conn.resetReassemblyState();
+    started = true;
+    await conn.sendCommand(CMD_START_FLICKER_CONTINUOUS);
+    await sleep(200);
+    let ready = false;
+    const deadline = Date.now() + 8000;
+    while (!ready && Date.now() < deadline) {
+      const m = await request(conn, CMD_FLICKER_READY, 0x3b, 600, 1, () => true, never, log);
+      if (m && m.body[2] === 0x01) ready = true;
+      else await sleep(150);
+    }
+    if (!ready) { say('the meter never reported a capture ready -- stopped'); return out; }
+    const stats = await request(conn, CMD_FLICKER_STATS, 0x3c, 1500, 2, (m) => m.body.length >= 18, never, log);
+    const wave = await request(conn, CMD_FLICKER_WAVE, 0x3a, 2000, 2, (m) => m.body.length >= FLICKER_WAVE_SAMPLES * 2, never, log);
+    if (!stats || !wave) { say('could not take the baseline capture -- stopped'); return out; }
+    const baseline: number[] = [];
+    for (let i = 0; i < FLICKER_WAVE_SAMPLES; i++) baseline.push(wave.body[2 * i] | (wave.body[2 * i + 1] << 8));
+    say(`baseline: ${readFloat32LE(stats.body, 2).toFixed(1)} Hz, wave ${baseline.slice(0, 8).join(',')} ... (${wave.body.length}B)`);
+
+    // Untried reads. 0x35/0x37/0x3e/0x41 are settings WRITES and are deliberately not in this list.
+    const probes: { name: string; cmd: number[] }[] = [
+      { name: 'wave again (8C 3A)', cmd: [0x8c, 0x3a] },
+      { name: 'wave page 1 (8C 3A 01)', cmd: [0x8c, 0x3a, 0x01] },
+      { name: 'wave page 2 (8C 3A 02)', cmd: [0x8c, 0x3a, 0x02] },
+      { name: '8C 39', cmd: [0x8c, 0x39] },
+      { name: '8C 40', cmd: [0x8c, 0x40] },
+      { name: '8C 42', cmd: [0x8c, 0x42] },
+    ];
+    for (const p of probes) {
+      await sleep(1500);
+      conn.resetReassemblyState();
+      const seen: MeterMessage[] = [];
+      const off = conn.onMessage((m) => seen.push(m));
+      const bytes0 = conn.notifyBytes;
+      try {
+        await conn.sendCommand(p.cmd);
+        await sleep(2000);
+      } finally {
+        off();
+      }
+      const got = conn.notifyBytes - bytes0;
+      if (!got) { say(`${p.name}: no reply`); continue; }
+      const m0 = seen[0];
+      let note = '';
+      if (m0 && m0.subCommand === 0x3a && m0.body.length >= FLICKER_WAVE_SAMPLES * 2) {
+        const w: number[] = [];
+        for (let i = 0; i < FLICKER_WAVE_SAMPLES; i++) w.push(m0.body[2 * i] | (m0.body[2 * i + 1] << 8));
+        note = w.every((v, i) => v === baseline[i]) ? ' [identical to baseline]' : ' [DIFFERENT from baseline]';
+      }
+      say(`${p.name}: ${got} bytes in ${seen.length} message(s)${seen[0] ? `, first sub 0x${seen[0].subCommand.toString(16)} len ${seen[0].body.length}: ${hex(seen[0].body)}` : ''}${note}`);
+    }
+  } catch (e: any) {
+    say(`failed: ${e?.message ?? e}`);
+  } finally {
+    if (started) {
+      await sendStopReliably(conn, log).catch(() => {});
+      await sleep(500);
+    }
+    conn.resetReassemblyState();
+    const after = await readFlickerSettings(conn, log);
+    say(`settings after: ${JSON.stringify(after)}`);
+    for (const key of ['autoGear', 'gear', 'sampleIdx', 'autoRate'] as FlickerSettingKey[]) {
+      const b = before[key], a = after[key];
+      if (b !== undefined && a !== undefined && b !== a) {
+        say(`${key} changed ${a} -> restoring ${b}`);
+        await writeFlickerSetting(conn, key, b as number | boolean, log).catch(() => false);
+      }
+    }
+  }
+  return out;
+}
+
 /** Captures fetched and thrown away before the one an instant flicker reading keeps. */
 const FLICKER_ONCE_WARMUP_CYCLES = 1;
 
@@ -347,6 +441,10 @@ export async function captureFlickerOnce(conn: MeterConnection, log: LogFn): Pro
     }
     const gearReply = await request(conn, [0x8c, 0x36], 0x36, 800, 1, () => true, never, log);
     if (gearReply && gearReply.body.length >= 3) gear = fromBcd(gearReply.body[2]);
+    const autoRateReply = await request(conn, [0x8c, 0x3f], 0x3f, 800, 1, () => true, never, log);
+    const autoRate = autoRateReply && autoRateReply.body.length >= 3 ? autoRateReply.body[2] === 1 : undefined;
+    const autoGearReply = await request(conn, [0x8c, 0x38], 0x38, 800, 1, () => true, never, log);
+    const autoGear = autoGearReply && autoGearReply.body.length >= 3 ? autoGearReply.body[2] === 1 : undefined;
 
     started = true;
     await conn.sendCommand(CMD_START_FLICKER_CONTINUOUS);
@@ -390,6 +488,9 @@ export async function captureFlickerOnce(conn: MeterConnection, log: LogFn): Pro
       spanMs,
       sampleIdx,
       gear,
+      ...(autoGear !== undefined ? { autoGear } : {}),
+      ...(autoRate !== undefined ? { autoRate } : {}),
+      capturedAt: Date.now(),
       waveform,
     };
     log(`Flicker capture OK in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${reading.frequencyHz.toFixed(1)} Hz, ${reading.percentFlicker.toFixed(1)} %`);
@@ -453,6 +554,10 @@ export function startFlicker(
       // Range (gear) too, for the chart header. One quick try: it's display-only.
       const gearReply = await request(conn, [0x8c, 0x36], 0x36, 800, 1, () => true, isStopped, log);
       if (gearReply && gearReply.body.length >= 3) gearIdx = fromBcd(gearReply.body[2]);
+      const autoRateReply = await request(conn, [0x8c, 0x3f], 0x3f, 800, 1, () => true, isStopped, log);
+      const autoRateOn = autoRateReply && autoRateReply.body.length >= 3 ? autoRateReply.body[2] === 1 : undefined;
+      const autoGearReply = await request(conn, [0x8c, 0x38], 0x38, 800, 1, () => true, isStopped, log);
+      const autoGearOn = autoGearReply && autoGearReply.body.length >= 3 ? autoGearReply.body[2] === 1 : undefined;
       if (stopped) {
         end();
         return;
@@ -515,6 +620,9 @@ export function startFlicker(
           spanMs,
           sampleIdx: rateIdx >= 0 && rateIdx < FLICKER_SPAN_MS.length ? rateIdx : undefined,
           gear: gearIdx,
+          ...(autoGearOn !== undefined ? { autoGear: autoGearOn } : {}),
+          ...(autoRateOn !== undefined ? { autoRate: autoRateOn } : {}),
+          capturedAt: Date.now(),
           waveform,
         };
         if (!stopped) onReading(reading);

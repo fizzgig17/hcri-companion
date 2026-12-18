@@ -10,6 +10,7 @@
 // Always drawn on white in the stock line colour #204687.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { buildFlickerExport } from '../hcri/flickerExport';
 import { View, Text, Animated, TouchableOpacity, Share, Alert, StyleSheet, Modal, TextInput, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import HintPressable from './HintPressable';
 import { Icon, ICONS, ICON_SIZE } from './icons';
@@ -325,12 +326,9 @@ export default function FlickerChart({ reading, running, history, settings, uplo
   const pan = (dir: number) => setStart((s) => Math.min(Math.max(0, s + dir * Math.floor(win / 2)), n - win));
 
   const share = () => {
-    const lines = [
-      `Flicker: ${fmt(shown.frequencyHz).toFixed(1)} Hz, ${fmt(shown.percentFlicker).toFixed(1)} %, index ${fmt(shown.flickerIndex).toFixed(3)}, cycle ${fmt(shown.cycleMs).toFixed(1)} ms (${RISK_TEXT[risk]})`,
-      msPerSample ? `Waveform spans ${shown.spanMs} ms` : 'Waveform (sample numbers)',
-      shown.waveform.join(','),
-    ];
-    Share.share({ message: lines.join('\n') }).catch(() => {});
+    // Full export for offline analysis: header with the capture's settings + every sample (see hcri/flickerExport.ts).
+    const message = buildFlickerExport(shown, { label: readingNote });
+    Share.share({ message, title: 'hCRI flicker capture (CSV)' }).catch(() => {});
   };
 
   const openUpload = async () => {

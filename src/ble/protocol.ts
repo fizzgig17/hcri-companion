@@ -99,6 +99,8 @@ export const FLICKER_SPAN_MS = [100000, 50000, 20000, 10000, 5000, 2000, 1000, 5
 // Display labels for the meter's flicker settings (index-aligned with FLICKER_SPAN_MS).
 export const FLICKER_RATE_LABELS = ['100 Hz', '200 Hz', '500 Hz', '1 kHz', '2 kHz', '5 kHz', '10 kHz', '20 kHz', '50 kHz', '100 kHz', '200 kHz'];
 export const FLICKER_GEAR_LABELS = ['x1', 'x10', 'x100', 'x1k'];
+// Nominal sample rate in Hz per sample-rate index. FLICKER_SPAN_MS[i] is 1e7 / FLICKER_RATE_HZ[i] ms, i.e. the span of a 10,000-sample record.
+export const FLICKER_RATE_HZ = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000];
 export const FLICKER_WAVE_SAMPLES = 400;
 export const FLICKER_WAVE_REPLY_BYTES = 2 + FLICKER_WAVE_SAMPLES * 2; // 802
 
