@@ -15,7 +15,7 @@ import { MeterConnection } from '../ble/MeterConnection';
 import TkLampLive from '../components/TkLampLive';
 import type { BatteryStatus } from '../ble/protocol';
 import { deviceSupportsLive, deviceSupportsFlicker } from '../ble/protocol';
-import { startLiveSpectrum, startTorchBearerLive, startFlicker, captureFlickerOnce, readFlickerSettings, writeFlickerSetting, type LiveSession, type FlickerReading } from '../ble/liveSessions';
+import { startLiveSpectrum, startTorchBearerLive, startFlicker, captureFlickerOnce, readFlickerSettings, writeFlickerSetting, probeFlickerRecord, type LiveSession, type FlickerReading } from '../ble/liveSessions';
 import type { FlickerSettingsApi } from '../components/FlickerSettingsModal';
 import type { FlickerUploadApi } from '../components/FlickerChart';
 import { onBridgeConnectRequest, onBridgeDisconnectRequest, setBridgeConnectInfo, simulatingName } from '../ble/bridgeSim';
@@ -1334,6 +1334,7 @@ export default function HomeScreen({ navigation }: any) {
       load: async () => (connRef.current ? readFlickerSettings(connRef.current, appendLog) : {}),
       apply: async (key, value) => (connRef.current ? writeFlickerSetting(connRef.current, key, value, appendLog) : false),
       canEdit: mode === 'idle',
+      ...(IS_DEV_BUILD ? { probe: async () => (connRef.current ? probeFlickerRecord(connRef.current, appendLog) : ['Not connected.']) } : {}),
     }),
     [mode, appendLog]
   );

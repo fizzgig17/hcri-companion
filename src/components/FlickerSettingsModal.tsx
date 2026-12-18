@@ -10,7 +10,7 @@
 // read back from the meter so the popup shows what the meter really has, not what we hoped we set.
 
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Text, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
+import { Modal, View, Text, TouchableOpacity, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import AppSwitch from './AppSwitch';
 import { useTheme } from '../contexts/ThemeContext';
 import type { FlickerSettings, FlickerSettingKey } from '../ble/liveSessions';
@@ -21,6 +21,8 @@ export interface FlickerSettingsApi {
   apply: (key: FlickerSettingKey, value: number | boolean) => Promise<boolean>;
   /** False while a Live/Flicker run is active -- settings can't be changed mid-run. */
   canEdit: boolean;
+  /** Developer builds only: tries to find a way to read more than the 400 waveform points. Returns the result lines. */
+  probe?: () => Promise<string[]>;
 }
 
 const GEARS = FLICKER_GEAR_LABELS;
@@ -32,6 +34,8 @@ export default function FlickerSettingsModal({ visible, onClose, api }: { visibl
   const [s, setS] = useState<FlickerSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [probeOut, setProbeOut] = useState<string[] | null>(null);
+  const [probing, setProbing] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -161,6 +165,24 @@ export default function FlickerSettingsModal({ visible, onClose, api }: { visibl
               {!api.canEdit && <Text style={styles.note}>Stop the current run to change settings.</Text>}
               {!!note && <Text style={styles.note}>{note}</Text>}
             </>
+          )}
+          {!!api.probe && !!s && (
+            <View style={{ marginTop: 14 }}>
+              <TouchableOpacity
+                style={[styles.chip, { alignSelf: 'flex-start' }]}
+                disabled={!api.canEdit || busy || probing}
+                onPress={async () => {
+                  setProbing(true);
+                  setProbeOut(['Probing... (about 20 seconds; keep the meter on and the app open)']);
+                  try { setProbeOut(await api.probe!()); } catch (e: any) { setProbeOut([`Probe failed: ${e?.message ?? e}`]); }
+                  setProbing(false);
+                }}
+              >
+                <Text style={styles.chipTxt}>{probing ? 'Probing...' : 'Probe for the full record (experimental)'}</Text>
+              </TouchableOpacity>
+              <Text style={styles.note}>Developer builds only. Sends a few untried read commands, one at a time, and puts your settings back afterwards. Turn on Verbose logging first, then Share Debug Log.</Text>
+              {probeOut && probeOut.map((l, i) => <Text key={i} selectable style={[styles.note, { marginTop: 4, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 10.5 }]}>{l}</Text>)}
+            </View>
           )}
           <TouchableOpacity style={styles.close} onPress={onClose}>
             <Text style={styles.closeTxt}>Done</Text>
