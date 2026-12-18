@@ -197,6 +197,11 @@ export interface FlickerReading {
   /** The meter's sample-rate index (0-10) and range/gear index (0-3) when the run started, if it answered. */
   sampleIdx?: number;
   gear?: number;
+  /** Whether the meter's range / sample rate were on Auto when the capture was taken (the stored index is then only the last manual setting). */
+  autoGear?: boolean;
+  autoRate?: boolean;
+  /** When the capture was taken (ms since epoch). */
+  capturedAt?: number;
   /** 400 raw waveform samples. */
   waveform: number[];
 }
@@ -347,6 +352,10 @@ export async function captureFlickerOnce(conn: MeterConnection, log: LogFn): Pro
     }
     const gearReply = await request(conn, [0x8c, 0x36], 0x36, 800, 1, () => true, never, log);
     if (gearReply && gearReply.body.length >= 3) gear = fromBcd(gearReply.body[2]);
+    const autoRateReply = await request(conn, [0x8c, 0x3f], 0x3f, 800, 1, () => true, never, log);
+    const autoRate = autoRateReply && autoRateReply.body.length >= 3 ? autoRateReply.body[2] === 1 : undefined;
+    const autoGearReply = await request(conn, [0x8c, 0x38], 0x38, 800, 1, () => true, never, log);
+    const autoGear = autoGearReply && autoGearReply.body.length >= 3 ? autoGearReply.body[2] === 1 : undefined;
 
     started = true;
     await conn.sendCommand(CMD_START_FLICKER_CONTINUOUS);
@@ -390,6 +399,9 @@ export async function captureFlickerOnce(conn: MeterConnection, log: LogFn): Pro
       spanMs,
       sampleIdx,
       gear,
+      ...(autoGear !== undefined ? { autoGear } : {}),
+      ...(autoRate !== undefined ? { autoRate } : {}),
+      capturedAt: Date.now(),
       waveform,
     };
     log(`Flicker capture OK in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${reading.frequencyHz.toFixed(1)} Hz, ${reading.percentFlicker.toFixed(1)} %`);
@@ -453,6 +465,10 @@ export function startFlicker(
       // Range (gear) too, for the chart header. One quick try: it's display-only.
       const gearReply = await request(conn, [0x8c, 0x36], 0x36, 800, 1, () => true, isStopped, log);
       if (gearReply && gearReply.body.length >= 3) gearIdx = fromBcd(gearReply.body[2]);
+      const autoRateReply = await request(conn, [0x8c, 0x3f], 0x3f, 800, 1, () => true, isStopped, log);
+      const autoRateOn = autoRateReply && autoRateReply.body.length >= 3 ? autoRateReply.body[2] === 1 : undefined;
+      const autoGearReply = await request(conn, [0x8c, 0x38], 0x38, 800, 1, () => true, isStopped, log);
+      const autoGearOn = autoGearReply && autoGearReply.body.length >= 3 ? autoGearReply.body[2] === 1 : undefined;
       if (stopped) {
         end();
         return;
@@ -515,6 +531,9 @@ export function startFlicker(
           spanMs,
           sampleIdx: rateIdx >= 0 && rateIdx < FLICKER_SPAN_MS.length ? rateIdx : undefined,
           gear: gearIdx,
+          ...(autoGearOn !== undefined ? { autoGear: autoGearOn } : {}),
+          ...(autoRateOn !== undefined ? { autoRate: autoRateOn } : {}),
+          capturedAt: Date.now(),
           waveform,
         };
         if (!stopped) onReading(reading);

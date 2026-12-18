@@ -73,6 +73,9 @@ export function buildShareCsv(result: MeterResult): string {
     if (f.spanMs !== undefined) lines.push(`FlickerWaveformSpanMs,${f.spanMs}`);
     if (f.sampleIdx !== undefined) lines.push(`FlickerSampleRateIndex,${f.sampleIdx}`);
     if (f.gear !== undefined) lines.push(`FlickerGearIndex,${f.gear}`);
+    if (f.autoRate !== undefined) lines.push(`FlickerSampleRateMode,${f.autoRate ? 'auto' : 'fixed'}`);
+    if (f.autoGear !== undefined) lines.push(`FlickerGearMode,${f.autoGear ? 'auto' : 'fixed'}`);
+    if (f.capturedAt) lines.push(`FlickerCapturedAt,${new Date(f.capturedAt).toISOString()}`);
     lines.push(`FlickerWaveform,${f.waveform.join(',')}`);
   }
   if (!result.source) {

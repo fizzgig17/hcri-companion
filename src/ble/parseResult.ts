@@ -57,6 +57,11 @@ export interface FlickerCapture {
   /** Meter's sample-rate index (0-10) and range/gear index (0-3) at capture time, if they answered. */
   sampleIdx?: number;
   gear?: number;
+  /** Whether the meter's range / sample rate were on Auto when the capture was taken (the stored index is then only the last manual setting). */
+  autoGear?: boolean;
+  autoRate?: boolean;
+  /** When the capture was taken (ms since epoch). */
+  capturedAt?: number;
   waveform: number[];
 }
 
