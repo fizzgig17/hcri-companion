@@ -18,9 +18,12 @@ export async function uploadFlickerToHcri(
   log?: (msg: string) => void
 ): Promise<boolean> {
   try {
-    const settings: Record<string, number> = {};
+    const settings: Record<string, number | boolean> = {};
     if (typeof flicker.sampleIdx === 'number') settings.sampleIdx = flicker.sampleIdx;
     if (typeof flicker.gear === 'number') settings.gear = flicker.gear;
+    // Whether the meter's rate / range were on Auto (then the real rate isn't reported and the time base is only nominal).
+    if (typeof flicker.autoRate === 'boolean') settings.autoRate = flicker.autoRate;
+    if (typeof flicker.autoGear === 'boolean') settings.autoGear = flicker.autoGear;
     const body: Record<string, unknown> = {
       frequencyHz: flicker.frequencyHz,
       percentFlicker: flicker.percentFlicker,
@@ -28,7 +31,7 @@ export async function uploadFlickerToHcri(
       cycleMs: flicker.cycleMs,
       waveform: flicker.waveform,
       label: opts.label,
-      capturedAt: new Date().toISOString(),
+      capturedAt: new Date(typeof flicker.capturedAt === 'number' ? flicker.capturedAt : Date.now()).toISOString(),
     };
     if (opts.reportId != null) body.reportId = opts.reportId;
     if (opts.notes) body.notes = opts.notes;
